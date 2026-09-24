@@ -288,7 +288,7 @@ class _MultiSearchPageState extends State<MultiSearchPage> {
                 } else {
                   var at = _order.length;
                   while (at > 0 &&
-                      _orderRank[ordered, _order[at - 1]] > rank) {
+                      _orderRank(ordered, _order[at - 1]) > rank) {
                     at--;
                   }
                   _order.insert(at, site);
