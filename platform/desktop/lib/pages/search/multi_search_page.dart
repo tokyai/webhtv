@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/debug_log.dart';
-import '../../core/netdisk_sources.dart';
 import '../../core/storage.dart';
 import '../../core/theme.dart';
 import '../../state/app_state.dart';
@@ -244,7 +243,6 @@ class _MultiSearchPageState extends State<MultiSearchPage> {
       }
       return;
     }
-    final pending = <String, Site>{for (final s in ordered) s.key: s};
 
     setState(() {
       _searching = true;
@@ -270,7 +268,32 @@ class _MultiSearchPageState extends State<MultiSearchPage> {
             // 搜索过程中：有结果的源**实时上屏**，让用户尽快看到东西。
             _bySource[site.key] = items;
             if (items.isNotEmpty) {
-              if (!_order.any((s) => s.key == site.key)) _order.add(site);
+              // ⚠️ 插入位置必须按**源配置原序**，不能 `add` 到末尾。
+              //
+              // 并发回调的到达顺序是「谁先返回谁先到」—— 实测各源耗时从
+              // 0.6s 到 20s 跨度极大。若直接 `_order.add(site)`，搜索过程中
+              // 侧栏顺序**每次都不一样**（慢的源永远沉底），用户会看到
+              // 列表在自己眼皮底下乱跳；而且这个顺序和搜索结束后的原序
+              // 不一致，中途点进去看到的排布和最终结果又是两样。
+              //
+              // 做法：在 `ordered` 里找到该源的位次，插到「最后一个位次
+              // 比它小的已上屏源」之后 —— 于是侧栏**始终按源配置顺序增长**，
+              // 就像原序列表里已完成的项逐个亮起来。
+              if (!_order.any((s) => s.key == site.key)) {
+                final rank = ordered.indexWhere((s) => s.key == site.key);
+                if (rank < 0) {
+                  // 理论上不会发生（`ordered` 就是本轮派发的源集合），
+                  // 兜底仍按原序追加，避免丢条目。
+                  _order.add(site);
+                } else {
+                  var at = _order.length;
+                  while (at > 0 &&
+                      _orderRank[ordered, _order[at - 1]] > rank) {
+                    at--;
+                  }
+                  _order.insert(at, site);
+                }
+              }
               _totalHits += items.length;
             }
             _done = done;
@@ -293,12 +316,10 @@ class _MultiSearchPageState extends State<MultiSearchPage> {
       // 和结果列表」。搜索过程中不剔除（否则侧栏会不断跳动、也看不出进度），
       // 结束后一次性收拢。这样侧栏的条目数 = 真正能用的源数，不再被
       // 「站名 0」刷屏。
-      var result = <Site>[
+      final result = <Site>[
         for (final s in ordered)
           if ((_bySource[s.key] ?? const <Vod>[]).isNotEmpty) s,
       ];
-      // 换源模式额外做一次「可播优先」重排（见 `_orderForAutoChange`）。
-      if (widget.autoChange) result = _orderForAutoChange(result);
       _order
         ..clear()
         ..addAll(result);
@@ -308,8 +329,6 @@ class _MultiSearchPageState extends State<MultiSearchPage> {
       }
       // 清理没有结果的源，避免 `_bySource` 里留一堆空列表。
       _bySource.removeWhere((k, v) => v.isEmpty);
-      // pending 仅为可读性保留（原序已在 `ordered` 中体现）。
-      pending.clear();
     });
   }
 
@@ -329,24 +348,27 @@ class _MultiSearchPageState extends State<MultiSearchPage> {
     );
   }
 
-  /// 换源模式下的站源排序：**把已知需要登录的网盘源沉底**。
+  /// 在 [ordered]（源配置原序）里的位次；找不到返回 [ordered.length]。
   ///
-  /// 为什么需要：原版实测的降级链是「4K 源要登录时自动换到秒播类源」
-  /// （花卷4K → 木偶4K → UC原画 → …）。而在换源模式里，用户是**带着
-  /// 「当前这条播不了」的诉求**进来的，最想要的是**下一个能直接播的源**。
-  /// 若把需登录的 4K 源排在前面，用户点进去还要再失败一次、再换一次。
+  /// 只用于搜索**过程中**的插入定位（见 `onResult`），让侧栏按原序增长；
+  /// 搜索结束后 `_order` 会被整体按原序重建，不依赖这里的返回值。
   ///
-  /// 判定用的是 [NetdiskSources.isNetdisk]（靠解出的 `providerId` 确认，
-  /// 而非站点名），所以**不会误伤**七味/立播/蜗牛这些同为「4K」的直链源。
-  /// 未识别过的源一律当作可播，排在前面 —— 宁可让它试一次，也不要
-  /// 因为「没数据」而被无谓降级。
-  List<Site> _orderForAutoChange(List<Site> sites) {
-    final netdisk = <Site>[];
-    final direct = <Site>[];
-    for (final s in sites) {
-      (NetdiskSources.isNetdisk(s.key) ? netdisk : direct).add(s);
+  /// ⚠️ 站源栏与结果区的顺序**完全等于源配置里的默认顺序**。
+  ///
+  /// 用户明确要求「把自定义排序去掉，按照默认的顺序排列就行」。
+  /// 早先这里对换源模式做过一次「网盘源沉底」的自定义重排，理由是
+  /// 换源时用户想要「下一个能直接播的源」；但任何应用层重排都会让侧栏
+  /// 顺序**和源配置里的顺序对不上**，用户按习惯找站源时会找不到位置。
+  ///
+  /// 现在统一为：`_order` = `app.searchSources()`（= 源配置 `sites`
+  /// 数组原序）过滤掉空结果后的结果，**换源模式与普通搜索完全一致**。
+  /// 需要屏蔽网盘源时，请用「设置 → 增强功能 → 全部站点显示」开关
+  /// （那是**源集合**层面的筛选，不是排序）。
+  int _orderRank(List<Site> ordered, Site s) {
+    for (var i = 0; i < ordered.length; i++) {
+      if (ordered[i].key == s.key) return i;
     }
-    return <Site>[...direct, ...netdisk];
+    return ordered.length;
   }
 
   @override

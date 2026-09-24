@@ -114,7 +114,7 @@ class SettingsPage extends StatelessWidget {
             PeekTile(
               icon: Icons.auto_awesome_outlined,
               title: '增强功能',
-              subtitle: '站源健康排序、无痕搜索等',
+              subtitle: '全部站点显示、紧凑剧集标题等',
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const EnhanceSettingsPage()),
               ),

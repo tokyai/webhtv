@@ -753,8 +753,15 @@ class _WallpaperSettingsPageState extends State<WallpaperSettingsPage> {
 
 /// 增强功能。原版 `SettingFragment.onEnhance()` → `SettingEnhanceActivity`，
 /// 页面里是一组开关。这里只保留**桌面端有实际作用**的那几个，
-/// 键名沿用 `Setting.java`（`site_health_sort` / `compact_episode_title` /
-/// `csp_warmup` / `web_home_extension`）。
+/// 键名沿用 `Setting.java`（`compact_episode_title` / `csp_warmup` /
+/// `web_home_extension`）。
+///
+/// ⚠️ 原版还有一个 `site_health_sort`（「站源健康排序」：按上次请求成功率
+/// 排序站源列表）开关 —— 这个**已移除**。原因：
+///   1. 桌面端从未实现过健康度统计（没有任何地方记录成功率），
+///      这个键在本工程里是**只写不读**的：开关拨了等于没拨。
+///   2. 用户已明确要求「把自定义排序去掉，按照默认的顺序排列就行」。
+///      保留一个不生效的排序开关只会让人误以为站源顺序可以被改。
 class EnhanceSettingsPage extends StatefulWidget {
   const EnhanceSettingsPage({super.key});
 
@@ -763,7 +770,6 @@ class EnhanceSettingsPage extends StatefulWidget {
 }
 
 class _EnhanceSettingsPageState extends State<EnhanceSettingsPage> {
-  bool _healthSort = Store.get<bool>('site_health_sort', true);
   bool _compactEpisode = Store.get<bool>('compact_episode_title', false);
   bool _cspWarmup = Store.get<bool>('csp_warmup', true);
   bool _debugLog = Store.get<bool>('debugLogEnabled', false);
@@ -801,22 +807,6 @@ class _EnhanceSettingsPageState extends State<EnhanceSettingsPage> {
                       final v = !_showAllSites;
                       setState(() => _showAllSites = v);
                       await Store.set('showAllSites', v);
-                    },
-                  ),
-                  PeekTile(
-                    icon: Icons.sort_outlined,
-                    title: '站源健康排序',
-                    subtitle: '按上次请求成功率排序站源列表',
-                    trailing: Switch(
-                      value: _healthSort,
-                      onChanged: (v) async {
-                        setState(() => _healthSort = v);
-                        await Store.set('site_health_sort', v);
-                      },
-                    ),
-                    onTap: () async {
-                      setState(() => _healthSort = !_healthSort);
-                      await Store.set('site_health_sort', _healthSort);
                     },
                   ),
                   PeekTile(
